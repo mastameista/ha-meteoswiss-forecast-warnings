@@ -77,3 +77,15 @@ def test_missing_forecast_lists_return_none():
     assert entity.native_temperature is None
     assert asyncio.run(entity.async_forecast_daily()) is None
     assert asyncio.run(entity.async_forecast_hourly()) is None
+
+
+def test_forecast_updates_come_from_home_assistants_base_class():
+    """Pushing forecasts to subscribed cards is the base class's job.
+
+    Overriding the private _handle_coordinator_update for it tied the entity
+    to Home Assistant internals (v1.0.3 to v1.1.0).
+    """
+    from homeassistant.components.weather import SingleCoordinatorWeatherEntity
+
+    assert issubclass(SwissWeather, SingleCoordinatorWeatherEntity)
+    assert "_handle_coordinator_update" not in vars(SwissWeather)

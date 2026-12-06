@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime
 import logging
 
-from homeassistant.components.weather import Forecast, WeatherEntity
+from homeassistant.components.weather import Forecast, SingleCoordinatorWeatherEntity
 from homeassistant.components.weather.const import WeatherEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -17,12 +17,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import SwissWeatherDataCoordinator
 from .const import CONF_FORECAST_NAME, CONF_POST_CODE, CONF_STATION_NAME
-from .entity import (
-    DEVICE_FORECAST,
-    SwissWeatherEntity,
-    build_device_info,
-    group_station_names,
-)
+from .entity import DEVICE_FORECAST, build_device_info, group_station_names
 from .meteo import (
     CurrentWeather,
     FloatValue,
@@ -47,7 +42,15 @@ async def async_setup_entry(
         ]
     )
 
-class SwissWeather(SwissWeatherEntity, WeatherEntity):
+class SwissWeather(SingleCoordinatorWeatherEntity[SwissWeatherDataCoordinator]):
+    """Weather entity of a forecast place.
+
+    The base class sends new forecasts to subscribed cards on every
+    coordinator update; without that an open dashboard keeps the forecast
+    it loaded with.
+    """
+
+    _attr_has_entity_name = True
 
     @staticmethod
     def value_or_none(value: FloatValue | None) -> float | None:
@@ -61,9 +64,9 @@ class SwissWeather(SwissWeatherEntity, WeatherEntity):
         forecast_name: str,
         config_entry: ConfigEntry,
     ) -> None:
-        super().__init__(
-            coordinator,
-            build_device_info(config_entry.entry_id, DEVICE_FORECAST, forecast_name),
+        super().__init__(coordinator)
+        self._attr_device_info = build_device_info(
+            config_entry.entry_id, DEVICE_FORECAST, forecast_name
         )
         self._postCode = config_entry.data[CONF_POST_CODE]
         self._forecast_name = forecast_name
@@ -185,17 +188,7 @@ class SwissWeather(SwissWeatherEntity, WeatherEntity):
         return WeatherEntityFeature.FORECAST_HOURLY | WeatherEntityFeature.FORECAST_DAILY
 
     @callback
-    def _handle_coordinator_update(self) -> None:
-        super()._handle_coordinator_update()
-        # Cards subscribed to the forecast (weather/subscribe_forecast) are
-        # only sent new forecasts when the listeners are updated; without
-        # this, an open dashboard keeps the forecast it loaded with.
-        if (entry := self.coordinator.config_entry) is not None:
-            entry.async_create_task(self.hass, self.async_update_listeners(None))
-        else:
-            self.hass.async_create_task(self.async_update_listeners(None))
-
-    async def async_forecast_daily(self) -> list[Forecast] | None:
+    def _async_forecast_daily(self) -> list[Forecast] | None:
         _LOGGER.debug("Retrieving daily forecast.")
         if self._current_forecast is None:
             _LOGGER.info("No daily forecast available.")
@@ -205,7 +198,8 @@ class SwissWeather(SwissWeatherEntity, WeatherEntity):
             return None
         return [self.meteo_forecast_to_forecast(entry, False) for entry in forecast_data]
 
-    async def async_forecast_hourly(self) -> list[Forecast] | None:
+    @callback
+    def _async_forecast_hourly(self) -> list[Forecast] | None:
         _LOGGER.debug("Retrieving hourly forecast.")
         if self._current_forecast is None or self._current_forecast.hourlyForecast is None:
             _LOGGER.info("No hourly forecast available.")
